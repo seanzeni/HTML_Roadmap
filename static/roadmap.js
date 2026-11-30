@@ -8,6 +8,21 @@
   const warningPanel = document.getElementById("roadmap-warnings");
   const ns = "http://www.w3.org/2000/svg";
   const state = {};
+  const yearField = document.createElement("div");
+  yearField.className = "field";
+  const yearLabel = document.createElement("label");
+  yearLabel.htmlFor = "timeline-view-year";
+  yearLabel.textContent = "Timeline year";
+  const yearSelect = document.createElement("select");
+  yearSelect.id = yearLabel.htmlFor;
+  yearSelect.add(new Option("All years", ""));
+  for (let year = data.start_year; year <= data.end_year; year += 1) {
+    yearSelect.add(new Option(String(year), String(year)));
+  }
+  yearSelect.addEventListener("change", draw);
+  yearField.append(yearLabel, yearSelect);
+  controls.append(yearField);
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
   const uiVariableNames = {
     background: "--bg", foreground: "--fg", muted: "--muted", line: "--line",
@@ -151,19 +166,23 @@
     const laneTops = [];
     laneHeights.reduce((current, laneHeight) => { laneTops.push(current); return current + laneHeight; }, top);
     const height = top + laneHeights.reduce((total, laneHeight) => total + laneHeight, 0) + bottom;
-    const span = data.end_year - data.start_year + 1;
+    const year = Number(yearSelect.value);
+    const startYear = year || data.start_year;
+    const endYear = year ? year + 1 : data.end_year + 1;
+    const span = endYear - startYear;
     const plotWidth = width - left - right;
-    const x = (year) => left + ((year - data.start_year) / span) * plotWidth;
+    const x = (date) => left + ((date - startYear) / span) * plotWidth;
     svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
     svg.append(node("title", { id: "svg-title" }, data.title));
     svg.append(node("desc", { id: "svg-desc" }, "Interactive swimlane roadmap. Use the scenario selectors to compare paths."));
 
-    for (let year = data.start_year; year <= data.end_year; year += 1) {
-      const px = x(year);
+    const labels = year ? months : Array.from({ length: span }, (_, i) => String(startYear + i));
+    labels.forEach((label, index) => {
+      const px = x(startYear + index * span / labels.length);
       svg.append(node("line", { x1: px, y1: top - 5, x2: px, y2: height - bottom, class: "year-line" }));
-      svg.append(node("text", { x: px + 4, y: 20, class: "axis-text", "font-size": 13 }, String(year)));
-    }
-    svg.append(node("line", { x1: x(data.end_year + 1), y1: top - 5, x2: x(data.end_year + 1), y2: height - bottom, class: "year-line" }));
+      svg.append(node("text", { x: px + 4, y: 20, class: "axis-text", "font-size": 13 }, label));
+    });
+    svg.append(node("line", { x1: x(endYear), y1: top - 5, x2: x(endYear), y2: height - bottom, class: "year-line" }));
 
     data.lanes.forEach((lane, index) => {
       const y = laneTops[index];
@@ -172,14 +191,18 @@
       svg.append(node("text", { x: lane.sub_lane ? 20 : 5, y: y + 18, class: "lane-text", "font-size": 13, "font-weight": 600 }, lane.label));
     });
 
-    data.entries.forEach((entry, index) => {
+    const inView = data.entries.filter((entry) => !year || (entry.point !== undefined
+      ? entry.point >= startYear && entry.point < endYear
+      : entry.start < endYear && entry.end > startYear));
+    const barX = (date) => x(Math.max(startYear, Math.min(endYear, date)));
+    inView.forEach((entry, index) => {
       const laneIndex = data.lanes.findIndex((lane) => lane.id === entry.lane);
       const y = laneTops[laneIndex] + 28 + (entry.row || 0) * 25;
       if (entry.point !== undefined) drawDecision(entry, y, visible(entry), x);
-      else drawBar(entry, index, y, visible(entry), x);
+      else drawBar(entry, index, y, visible(entry), year ? barX : x);
     });
 
-    mobile.innerHTML = data.entries.filter(visible).map((entry) => {
+    mobile.innerHTML = inView.filter(visible).map((entry) => {
       const lane = data.lanes.find((item) => item.id === entry.lane);
       const timing = entry.point !== undefined ? `Decision: ${Math.floor(entry.point)}` : `${entry.start}–${Math.min(entry.end, data.end_year + 1)}`;
       return `<div><strong>${lane.label}: ${entry.label}</strong><span>${timing}</span></div>`;
